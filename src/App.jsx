@@ -2,7 +2,6 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
 import Users from './pages/Users';
-import Reports from './pages/Reports';
 import Content from './pages/Content';
 import Login from './pages/Login'; // <--- Import trang Login
 
@@ -30,7 +29,6 @@ function App() {
         >
           <Route index element={<Dashboard />} />
           <Route path="users" element={<Users />} />
-          <Route path="reports" element={<Reports />} />
           <Route path="content" element={<Content />} />
         </Route>
       </Routes>

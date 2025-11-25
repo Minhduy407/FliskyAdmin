@@ -1,71 +1,111 @@
-// src/lib/ai.js
-import { GoogleGenerativeAI } from "@google/generative-ai";
+const apiKey = ""; // Để trống, hệ thống sẽ tự động inject key khi chạy
 
-// Thay API KEY của bạn vào đây
-const API_KEY = "AIzaSyDotBWTKowb0DiAtauuYcReMLosNgD4ZnE"; 
+// Cấu hình Model mới nhất hỗ trợ trong môi trường này
+const MODEL_NAME = "gemini-2.5-flash-preview-09-2025";
+const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent`;
 
-const genAI = new GoogleGenerativeAI(API_KEY);
+/**
+ * Hàm gọi Gemini API chung
+ */
+async function callGemini(prompt, responseJson = false) {
+  const delays = [1000, 2000, 4000, 8000, 16000];
+  let lastError;
 
+  for (let i = 0; i <= 5; i++) {
+    try {
+      const payload = {
+        contents: [{ parts: [{ text: prompt }] }]
+      };
+      
+      if (responseJson) {
+        payload.generationConfig = { 
+          responseMimeType: "application/json" 
+        };
+      }
+
+      const response = await fetch(`${API_URL}?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) {
+        const errText = await response.text();
+        throw new Error(`Gemini API Error: ${response.status} - ${errText}`);
+      }
+
+      const data = await response.json();
+      const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+      
+      if (!text) throw new Error("No response text from Gemini");
+
+      return responseJson ? JSON.parse(text) : text;
+
+    } catch (error) {
+      lastError = error;
+      if (i < 5) {
+        await new Promise(resolve => setTimeout(resolve, delays[i]));
+      }
+    }
+  }
+  throw lastError;
+}
+
+/**
+ * Phân tích nội dung (Text)
+ */
 export async function analyzeContent(text, imageUrl = null) {
-  try {
-    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
-
-    let prompt = `Bạn là một trợ lý kiểm duyệt nội dung cho Admin.
+  const prompt = `
+    Bạn là một trợ lý kiểm duyệt nội dung cho Admin.
     Hãy phân tích nội dung sau và cho biết nó có vi phạm tiêu chuẩn cộng đồng không (Bạo lực, 18+, Ngôn từ thù ghét, Lừa đảo).
     
     Nội dung văn bản: "${text || 'Không có văn bản'}"
     
-    Hãy trả về kết quả dưới dạng JSON thuần túy (không markdown) với cấu trúc:
+    Hãy trả về kết quả dưới dạng JSON thuần túy với cấu trúc:
     {
       "isSafe": boolean,
-      "reason": "Giải thích ngắn gọn tiếng Việt",
-      "riskScore": number (thang 1-10)
-    }`;
+      "reason": "Giải thích ngắn gọn bằng tiếng Việt",
+      "riskScore": number // thang 1-10
+    }
+  `;
 
-    // Nếu có ảnh, xử lý ảnh (logic này cần xử lý chuyển URL thành base64/blob nếu ảnh từ Supabase, 
-    // nhưng để đơn giản ta bắt đầu với Text trước hoặc chỉ gửi URL để AI tự đọc nếu model hỗ trợ link public)
-    // *Lưu ý: Gemini API trực tiếp từ client thường cần Base64 Part cho ảnh, ở demo này ta tập trung vào Text trước nhé*
-
-    const result = await model.generateContent(prompt);
-    const response = await result.response;
-    const textResponse = response.text();
-    
-    // Clean json string (đôi khi AI trả về ```json ... ```)
-    const jsonStr = textResponse.replace(/```json|```/g, '').trim();
-    console.log("AI Raw Response:", jsonStr);
-    return JSON.parse(jsonStr);
+  try {
+    return await callGemini(prompt, true);
   } catch (error) {
-    console.error("AI Error:", error);
-    return { isSafe: true, reason: "Lỗi AI, cần kiểm tra thủ công", riskScore: 0 };
+    console.error("AI Analyze Error:", error);
+    return { isSafe: true, reason: "Lỗi kết nối AI, vui lòng kiểm tra thủ công", riskScore: 0 };
   }
 }
 
-export async function generateDashboardInsights(stats, deviceData) {
+/**
+ * Phân tích số liệu Dashboard (CẬP NHẬT MỚI CHO 2 BIỂU ĐỒ)
+ */
+export async function generateDashboardInsights(stats, userTrend, postsTrend) {
   try {
-    const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
-
     // Biến dữ liệu thành chuỗi để AI đọc
     const dataString = JSON.stringify({
       totalUsers: stats.users,
-      pendingReports: stats.reports,
-      totalMoments: stats.moments,
-      deviceDistribution: deviceData
+      totalPosts: stats.posts,
+      totalMessages: stats.messages,
+      userGrowthLast7Days: userTrend, // Dữ liệu biểu đồ người dùng mới
+      postActivityLast7Days: postsTrend // Dữ liệu biểu đồ bài đăng
     });
 
     const prompt = `
-      Bạn là một chuyên gia phân tích dữ liệu cho ứng dụng mạng xã hội.
-      Dưới đây là số liệu hiện tại của hệ thống: ${dataString}
+      Bạn là chuyên gia phân tích dữ liệu (Data Analyst) cho mạng xã hội Flicksy.
+      Dưới đây là dữ liệu hoạt động 7 ngày qua: ${dataString}
       
-      Hãy phân tích ngắn gọn (tối đa 3 câu) về tình hình sức khỏe của hệ thống.
-      Đưa ra 1 lời khen và 1 cảnh báo hoặc lời khuyên cụ thể để Admin cải thiện.
-      Văn phong chuyên nghiệp, ngắn gọn, đi thẳng vào vấn đề.
+      Nhiệm vụ:
+      1. Nhận xét xu hướng tăng trưởng người dùng mới (Tăng/Giảm/Ổn định?).
+      2. Đánh giá mức độ sôi nổi của cộng đồng qua số lượng bài đăng mới theo ngày.
+      3. Đưa ra 1 lời khuyên ngắn gọn để cải thiện tương tác dựa trên các xu hướng này.
+      
+      Yêu cầu: Trả lời ngắn gọn khoảng 3-4 câu, văn phong chuyên nghiệp, tích cực. Không dùng markdown đậm/nghiêng.
     `;
 
-    const result = await model.generateContent(prompt);
-    const response = await result.response;
-    return response.text();
+    return await callGemini(prompt, false);
   } catch (error) {
     console.error("AI Insight Error:", error);
-    return "Không thể phân tích dữ liệu lúc này.";
+    return "Hiện tại không thể phân tích dữ liệu. Vui lòng thử lại sau.";
   }
 }

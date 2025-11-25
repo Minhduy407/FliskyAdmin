@@ -9,7 +9,6 @@ export default function Layout() {
   const menuItems = [
     { path: '/', label: 'Dashboard', icon: LayoutDashboard },
     { path: '/users', label: 'Users', icon: Users },
-    { path: '/reports', label: 'Reports', icon: Flag },
     { path: '/content', label: 'Content', icon: Image },
   ];
   const handleLogout = () => {

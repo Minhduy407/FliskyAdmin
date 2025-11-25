@@ -1,143 +1,168 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { generateDashboardInsights } from '../lib/ai'; // <--- Import mới
 import StatsCard from '../components/StatsCard';
-import { Users, AlertTriangle, Image, MessageSquare, Sparkles, RefreshCcw } from 'lucide-react';
-import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { Users, MessageSquare, TrendingUp, BarChart2, FileText } from 'lucide-react';
+import { AreaChart, Area, Tooltip, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 
 export default function Dashboard() {
-  const [stats, setStats] = useState({ users: 0, reports: 0, moments: 0, messages: 0 });
-  const [deviceData, setDeviceData] = useState([]);
-  
-  // State cho AI Insight
-  const [insight, setInsight] = useState('');
-  const [loadingInsight, setLoadingInsight] = useState(false);
+  const [stats, setStats] = useState({ users: 0, messages: 0, posts: 0 });
+  const [userTrend, setUserTrend] = useState([]); 
+  const [postsTrend, setPostsTrend] = useState([]); 
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     fetchData();
   }, []);
 
   async function fetchData() {
-    // 1. Lấy số liệu
-    const [u, r, m, msg] = await Promise.all([
-      supabase.from('user_profiles').select('*', { count: 'exact', head: true }),
-      supabase.from('reports').select('*', { count: 'exact', head: true }).is('resolved_at', null),
-      supabase.from('moments').select('*', { count: 'exact', head: true }),
-      supabase.from('messages').select('*', { count: 'exact', head: true }),
-    ]);
+    setLoading(true);
     
-    const currentStats = { 
-      users: u.count || 0, 
-      reports: r.count || 0, 
-      moments: m.count || 0,
-      messages: msg.count || 0 
-    };
-    setStats(currentStats);
+    try {
+      // 1. Lấy tổng số liệu
+      const [u, msg, p] = await Promise.all([
+        supabase.from('user_profiles').select('*', { count: 'exact', head: true }),
+        supabase.from('messages').select('*', { count: 'exact', head: true }),
+        supabase.from('posts').select('*', { count: 'exact', head: true }),
+      ]);
+      
+      const currentStats = { 
+        users: u.count || 0, 
+        messages: msg.count || 0,
+        posts: p.count || 0 
+      };
+      setStats(currentStats);
 
-    // 2. Lấy dữ liệu thiết bị
-    const { data: devices } = await supabase.from('user_devices').select('platform');
-    let chartData = [];
-    if (devices) {
-      const counts = devices.reduce((acc, curr) => {
-        const platform = curr.platform || 'unknown';
-        acc[platform] = (acc[platform] || 0) + 1;
-        return acc;
-      }, {});
-      chartData = Object.keys(counts).map(key => ({ name: key.toUpperCase(), value: counts[key] }));
-      setDeviceData(chartData);
+      // 2. Xử lý dữ liệu User Growth (Người dùng mới theo ngày)
+      let calculatedUserTrend = [];
+      const { data: usersData } = await supabase
+        .from('user_profiles')
+        .select('created_at')
+        .order('created_at', { ascending: true });
+
+      if (usersData && usersData.length > 0) {
+        const userTrendMap = {};
+        usersData.forEach(user => {
+          const date = new Date(user.created_at).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+          userTrendMap[date] = (userTrendMap[date] || 0) + 1;
+        });
+
+        calculatedUserTrend = Object.keys(userTrendMap).map(date => ({
+          date,
+          count: userTrendMap[date]
+        })).slice(-7); // Lấy 7 ngày gần nhất
+        
+        setUserTrend(calculatedUserTrend);
+      }
+
+      // 3. Xử lý dữ liệu Bài viết theo ngày
+      let calculatedPostsTrend = [];
+      const { data: postsData } = await supabase
+        .from('posts')
+        .select('created_at')
+        .order('created_at', { ascending: true });
+
+      if (postsData && postsData.length > 0) {
+        const trendMap = {};
+        postsData.forEach(post => {
+          const date = new Date(post.created_at).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' });
+          trendMap[date] = (trendMap[date] || 0) + 1;
+        });
+
+        calculatedPostsTrend = Object.keys(trendMap).map(date => ({
+          date,
+          count: trendMap[date]
+        })).slice(-7); 
+        
+        setPostsTrend(calculatedPostsTrend);
+      }
+
+    } catch (err) {
+      console.error("Lỗi tải dữ liệu Dashboard:", err);
+    } finally {
+      setLoading(false);
     }
-
-    // 3. Tự động gọi AI phân tích ngay khi có dữ liệu (hoặc bạn có thể làm nút bấm)
-    handleGetInsight(currentStats, chartData);
   }
-
-  // Hàm gọi AI
-  const handleGetInsight = async (s, d) => {
-    setLoadingInsight(true);
-    const text = await generateDashboardInsights(s, d);
-    setInsight(text);
-    setLoadingInsight(false);
-  };
 
   const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042'];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-1">
       <div className="flex justify-between items-center">
-        <h2 className="text-3xl font-bold text-slate-800">Tổng quan</h2>
+        <h2 className="text-3xl font-bold text-slate-800">Tổng quan hệ thống</h2>
         <button 
-          onClick={() => handleGetInsight(stats, deviceData)}
-          className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-all text-sm font-medium"
+          onClick={fetchData}
+          className="px-4 py-2 bg-white border border-slate-300 text-slate-700 rounded-lg hover:bg-slate-50 transition-all text-sm font-medium shadow-sm"
         >
-          <RefreshCcw size={16} className={loadingInsight ? "animate-spin" : ""} />
-          Làm mới phân tích
+          Làm mới dữ liệu
         </button>
       </div>
+      
+      {/* Cards Thống kê */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <StatsCard title="Người dùng" value={stats.users} icon={Users} color="bg-blue-500" />
+        <StatsCard title="Bài viết" value={stats.posts} icon={FileText} color="bg-pink-500" />
+        <StatsCard title="Tin nhắn" value={stats.messages} icon={MessageSquare} color="bg-purple-500" />
+      </div>
 
-      {/* --- AI INSIGHT CARD (MỚI) --- */}
-      <div className="bg-gradient-to-r from-indigo-500 to-purple-600 rounded-xl p-1 shadow-lg">
-        <div className="bg-white rounded-lg p-6">
-          <div className="flex items-start gap-4">
-            <div className="p-3 bg-indigo-100 rounded-full text-indigo-600 shrink-0">
-              <Sparkles size={24} />
-            </div>
-            <div className="flex-1">
-              <h3 className="text-lg font-bold text-slate-800 mb-2">Góc nhìn AI (AI Insights)</h3>
-              {loadingInsight ? (
-                <div className="animate-pulse space-y-2">
-                  <div className="h-4 bg-slate-200 rounded w-3/4"></div>
-                  <div className="h-4 bg-slate-200 rounded w-1/2"></div>
-                </div>
-              ) : (
-                <div className="text-slate-600 leading-relaxed text-sm md:text-base">
-                  {/* Hiển thị text từ AI, có thể dùng Markdown renderer nếu muốn đẹp hơn */}
-                  {insight || "Đang chờ phân tích dữ liệu..."}
-                </div>
-              )}
-            </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        
+        {/* Biểu đồ 1: Người dùng mới (Area Chart) */}
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col min-w-0">
+          <h3 className="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2">
+            <TrendingUp size={20} className="text-slate-500"/> Người dùng mới
+          </h3>
+          <div style={{ width: '100%', height: 300 }}>
+            {userTrend.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={userTrend} margin={{ top: 10, right: 30, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="colorUsers" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.8}/>
+                      <stop offset="95%" stopColor="#3b82f6" stopOpacity={0}/>
+                    </linearGradient>
+                  </defs>
+                  <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{fill: '#6b7280', fontSize: 12}} dy={10} />
+                  <YAxis axisLine={false} tickLine={false} tick={{fill: '#6b7280', fontSize: 12}} allowDecimals={false} />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
+                  <Tooltip contentStyle={{borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'}} />
+                  <Area type="monotone" dataKey="count" stroke="#3b82f6" fillOpacity={1} fill="url(#colorUsers)" name="Users" />
+                </AreaChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="flex flex-col items-center justify-center h-full text-slate-400 text-center">
+                <p>Chưa có dữ liệu người dùng</p>
+              </div>
+            )}
           </div>
         </div>
-      </div>
-      
-      {/* Cards thống kê cũ */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-        <StatsCard title="Users" value={stats.users} icon={Users} color="bg-blue-500" />
-        <StatsCard title="Reports" value={stats.reports} icon={AlertTriangle} color="bg-red-500" />
-        <StatsCard title="Moments" value={stats.moments} icon={Image} color="bg-green-500" />
-        <StatsCard title="Messages" value={stats.messages} icon={MessageSquare} color="bg-purple-500" />
-      </div>
 
-      {/* Biểu đồ */}
-      <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 w-full md:w-1/2">
-        <h3 className="text-lg font-bold text-slate-700 mb-4">Tỷ lệ thiết bị</h3>
-        <div className="h-64 w-full">
-          {deviceData.length > 0 ? (
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={deviceData}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={60}
-                  outerRadius={80}
-                  fill="#8884d8"
-                  paddingAngle={5}
-                  dataKey="value"
-                >
-                  {deviceData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip />
-                <Legend />
-              </PieChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="flex items-center justify-center h-full text-slate-400">
-              Chưa có dữ liệu thiết bị
-            </div>
-          )}
+        {/* Biểu đồ 2: Xu hướng bài đăng (Bar Chart) */}
+        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col min-w-0">
+          <h3 className="text-lg font-bold text-slate-700 mb-4 flex items-center gap-2">
+            <BarChart2 size={20} className="text-slate-500"/> Bài đăng mới (Gần đây)
+          </h3>
+          <div style={{ width: '100%', height: 300 }}>
+            {postsTrend.length > 0 ? (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={postsTrend} margin={{ top: 5, right: 5, left: -20, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
+                  <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{fill: '#6b7280', fontSize: 12}} dy={10} />
+                  <YAxis axisLine={false} tickLine={false} tick={{fill: '#6b7280', fontSize: 12}} allowDecimals={false} />
+                  <Tooltip 
+                    cursor={{fill: '#f9fafb'}}
+                    contentStyle={{borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)'}}
+                  />
+                  <Bar dataKey="count" name="Số bài viết" fill="#ec4899" radius={[4, 4, 0, 0]} barSize={40} />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <div className="flex items-center justify-center h-full text-slate-400">
+                Chưa có bài viết nào
+              </div>
+            )}
+          </div>
         </div>
+
       </div>
     </div>
   );
